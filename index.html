@@ -380,15 +380,20 @@
   </header>
 
   <main class="container">
-    <!-- VIEW 1: LOGIN -->
+    <!-- VIEW 1: LOGIN / REGISTER -->
     <section id="loginView" class="card" style="max-width: 460px; margin: 28px auto;">
-      <h1>Login Peserta Ujian</h1>
-      <p class="subtitle">Masuk dengan akun yang telah terdaftar. Kunci jawaban tersimpan aman di server.</p>
+      <h1 id="authTitle">Masuk Peserta Ujian</h1>
+      <p class="subtitle" id="authSubtitle">Belum punya akun? Pilih tab <strong>Daftar Akun</strong> untuk membuat akun baru dengan email masing-masing.</p>
 
-      <form id="loginForm" style="margin-top: 18px;">
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px;">
+        <button type="button" id="tabLogin" class="btn btn-primary btn-sm">Masuk</button>
+        <button type="button" id="tabRegister" class="btn btn-secondary btn-sm">Daftar Akun</button>
+      </div>
+
+      <form id="loginForm" style="margin-top: 16px;">
         <div class="field" id="keyField">
           <label for="inputKey">Supabase Publishable Key</label>
-          <input type="text" id="inputKey" placeholder="sb_publishable_xc4-OtrbTbathAdCA1MHow_TWj6tOuI" autocomplete="off" spellcheck="false" />
+          <input type="text" id="inputKey" placeholder="sb_publishable_..." autocomplete="off" spellcheck="false" />
         </div>
         <div class="field">
           <label for="inputEmail">Email</label>
@@ -396,12 +401,16 @@
         </div>
         <div class="field">
           <label for="inputPassword">Password</label>
-          <input type="password" id="inputPassword" placeholder="Masukkan password" autocomplete="current-password" required />
+          <input type="password" id="inputPassword" placeholder="Minimal 6 karakter" autocomplete="current-password" required />
+        </div>
+        <div class="field hidden" id="confirmPassField">
+          <label for="inputPasswordConfirm">Ulangi Password</label>
+          <input type="password" id="inputPasswordConfirm" placeholder="Ketik ulang password" autocomplete="new-password" />
         </div>
         <button type="submit" id="btnLogin" class="btn btn-primary btn-full" style="margin-top: 6px;">Masuk</button>
       </form>
       <div id="loginStatus" class="alert hidden" role="status" aria-live="polite"></div>
-      <p class="hint">Gunakan Publishable Key (bukan Secret Key). Halaman ini tidak memuat bank soal maupun kunci jawaban.</p>
+      <p class="hint">Pastikan email dan password mudah diingat jika perlu melanjutkan ujian. Kunci jawaban tersimpan aman di server.</p>
     </section>
 
     <!-- VIEW 2: LOBBY -->
@@ -548,7 +557,7 @@
         SUPABASE_URL: "https://egfxiefuzbtzjywyeacq.supabase.co",
         FUNCTION_NAME: "uas-forensik-v2",
         EXAM_CODE: "forensik-p4",
-        SUPABASE_PUBLISHABLE_KEY: ""
+        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_xc4-OtrbTbathAdCA1MHow_TWj6tOuI"
       };
 
       const STORAGE_THEME = "cbt_forensik_v2_theme";
@@ -669,7 +678,27 @@
         showView("loginView");
       });
 
-      // LOGIN
+      // AUTH MODE SWITCH (LOGIN / REGISTER)
+      let authMode = "login";
+      function setAuthMode(mode) {
+        authMode = mode;
+        const isReg = mode === "register";
+        $("tabLogin").className = "btn btn-sm " + (isReg ? "btn-secondary" : "btn-primary");
+        $("tabRegister").className = "btn btn-sm " + (isReg ? "btn-primary" : "btn-secondary");
+        $("authTitle").textContent = isReg ? "Daftar Akun Peserta" : "Masuk Peserta Ujian";
+        $("authSubtitle").innerHTML = isReg
+          ? "Buat akun baru memakai email dan password sendiri (minimal 6 karakter)."
+          : "Belum punya akun? Pilih tab <strong>Daftar Akun</strong> untuk membuat akun baru dengan email masing-masing.";
+        $("confirmPassField").classList.toggle("hidden", !isReg);
+        $("inputPasswordConfirm").required = isReg;
+        $("inputPassword").setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+        $("btnLogin").textContent = isReg ? "Daftar & Masuk" : "Masuk";
+        setAlert("loginStatus", "", "");
+      }
+      $("tabLogin").addEventListener("click", () => setAuthMode("login"));
+      $("tabRegister").addEventListener("click", () => setAuthMode("register"));
+
+      // LOGIN / REGISTER SUBMIT
       $("loginForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const keyInput = CONFIG.SUPABASE_PUBLISHABLE_KEY.trim() || $("inputKey").value.trim();
@@ -685,13 +714,57 @@
           return;
         }
 
+        if (authMode === "register") {
+          const confirmPass = $("inputPasswordConfirm").value;
+          if (password.length < 6) {
+            setAlert("loginStatus", "Password minimal 6 karakter.", "err");
+            return;
+          }
+          if (password !== confirmPass) {
+            setAlert("loginStatus", "Konfirmasi password tidak sama.", "err");
+            return;
+          }
+        }
+
         pubKey = keyInput;
         if (!CONFIG.SUPABASE_PUBLISHABLE_KEY.trim()) safeSet(STORAGE_KEY, pubKey);
 
         $("btnLogin").disabled = true;
-        setAlert("loginStatus", "Sedang memverifikasi akun...", "");
+        setAlert("loginStatus", authMode === "register" ? "Sedang mendaftarkan akun..." : "Sedang memverifikasi akun...", "");
 
         try {
+          if (authMode === "register") {
+            const res = await fetch(`${CONFIG.SUPABASE_URL}/auth/v1/signup`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "apikey": pubKey },
+              body: JSON.stringify({ email, password })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.msg || data.error_description || data.message || "Pendaftaran gagal.");
+            }
+            if (data.access_token) {
+              accessToken = data.access_token;
+              userEmail = data.user?.email || email;
+              $("inputPassword").value = "";
+              $("inputPasswordConfirm").value = "";
+              safeSet(STORAGE_SESSION, JSON.stringify({ token: accessToken, email: userEmail }));
+              setAlert("loginStatus", "", "");
+              await loadLobbyStatus();
+              return;
+            }
+            // Jika Confirm email masih aktif di Supabase Dashboard
+            $("inputPassword").value = "";
+            $("inputPasswordConfirm").value = "";
+            setAuthMode("login");
+            setAlert(
+              "loginStatus",
+              "Pendaftaran berhasil! Silakan cek inbox/spam email Anda untuk verifikasi, lalu masuk di tab Masuk.",
+              "ok"
+            );
+            return;
+          }
+
           const res = await fetch(`${CONFIG.SUPABASE_URL}/auth/v1/token?grant_type=password`, {
             method: "POST",
             headers: { "Content-Type": "application/json", "apikey": pubKey },
@@ -709,7 +782,7 @@
           await loadLobbyStatus();
         } catch (err) {
           clearAuth();
-          setAlert("loginStatus", err.message || "Login gagal.", "err");
+          setAlert("loginStatus", err.message || (authMode === "register" ? "Pendaftaran gagal." : "Login gagal."), "err");
         } finally {
           $("btnLogin").disabled = false;
         }
